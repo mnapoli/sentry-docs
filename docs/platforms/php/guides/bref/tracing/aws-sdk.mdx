@@ -20,4 +20,6 @@ Each call adds a breadcrumb and, during a transaction, a span. They contain the 
 
 ![AWS SDK calls in a transaction](./img/aws-sdk-calls.png)
 
-Clients that your framework creates, like the SQS client of Laravel queues, aren't traced.
+## Laravel
+
+With Laravel, the clients of SQS queues and S3 disks are traced automatically, starting with version 1.1.0 of `sentry/sentry-bref`. Trace the other clients that your application creates, as shown above.

@@ -4,7 +4,7 @@ sdk: sentry.php.bref
 sidebar_order: 999999
 inheritCommonContent: false
 runtime: php
-description: "Set up Sentry in a PHP application running on AWS Lambda with Bref: errors, tracing, logs, and metrics."
+description: "Monitor PHP applications running on AWS Lambda with Bref and Sentry."
 categories:
   - server
   - serverless
@@ -12,35 +12,37 @@ categories:
 
 [Bref](https://bref.sh) runs PHP applications on AWS Lambda. Some Lambda errors occur outside your application code, where the Sentry SDK alone can't capture them. The `sentry/sentry-bref` package extends the Sentry SDK for PHP, Laravel, or Symfony with support for:
 
-- [Lambda errors](/platforms/php/guides/bref/usage/) that happen outside PHP-FPM, like timeouts (with Laravel and Symfony)
-- [Exceptions](/platforms/php/guides/bref/usage/) and [transactions](/platforms/php/guides/bref/tracing/automatic-instrumentation/) for event handlers (SQS, EventBridge, S3, and so on)
-- [Cold starts](/platforms/php/guides/bref/tracing/automatic-instrumentation/) in your transactions
-- [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/) as spans and breadcrumbs
+- [Lambda errors](usage/) that happen outside PHP-FPM, like timeouts
+- [Exceptions](usage/) and [transactions](tracing/automatic-instrumentation/) for event handlers (SQS, EventBridge, S3, and so on)
+- [Cold starts](tracing/automatic-instrumentation/) in your transactions
+- [AWS SDK calls](tracing/aws-sdk/) as spans and breadcrumbs
 
-This page sets up Sentry in a PHP application without Laravel or Symfony. If you use one of them, follow the [Laravel](/platforms/php/guides/bref/laravel/) or [Symfony](/platforms/php/guides/bref/symfony/) guide instead.
+For all other SDK features and configuration, follow the [PHP](/platforms/php/), [Laravel](/platforms/php/guides/laravel/), or [Symfony](/platforms/php/guides/symfony/) docs.
+
+<Alert title="Using a framework?">
+
+This guide focuses on plain PHP. Read one of these other guides if you use [Laravel](laravel/) or [Symfony](symfony/).
+
+</Alert>
 
 ## Prerequisites
 
-You need:
-
-- a [Sentry account](https://sentry.io/signup/) and project
-- an application running on Bref 3 and PHP 8.2 or later
-
-<StepConnector selector="h2" showNumbers={true}>
+- You need a [Sentry account](https://sentry.io/signup/) and project
+- Your application needs to run on Bref 3 and PHP 8.2 or later
 
 ## Install
 
-Install the Sentry SDK and the Bref integration together, so that Composer selects compatible versions:
+Install the `sentry/sentry` and `sentry/sentry-bref` packages:
 
 ```bash
 composer require sentry/sentry sentry/sentry-bref
 ```
 
-The integration requires version 4 of the Sentry SDK. If version 5 is already installed, this command replaces it with version 4.
+`sentry/sentry-bref` requires version 4 of `sentry/sentry`. If you already use version 5, this command replaces it.
 
 ## Configure
 
-Set your DSN as an environment variable of your Lambda functions:
+Your Lambda functions need the DSN at runtime. Deploy it in your `.env` file, or set it as an environment variable in `serverless.yml`:
 
 ```yaml {filename:serverless.yml}
 provider:
@@ -48,7 +50,7 @@ provider:
     SENTRY_DSN: ___PUBLIC_DSN___
 ```
 
-Then initialize the SDK at the start of each file that Lambda runs, like `public/index.php` or an event handler. The SDK reads the DSN from the `SENTRY_DSN` environment variable:
+Then initialize the SDK in your handler file:
 
 ```php {filename:index.php}
 <?php
@@ -56,8 +58,7 @@ Then initialize the SDK at the start of each file that Lambda runs, like `public
 require __DIR__ . '/vendor/autoload.php';
 
 \Sentry\init([
-    // Enables tracing.
-    // Set to 1.0 to capture 100% of transactions.
+    // Set to 1.0 to capture 100% of spans for tracing.
     // We recommend reducing this value in production.
     'traces_sample_rate' => 1.0,
 ]);
@@ -67,55 +68,56 @@ return function (array $event) {
 };
 ```
 
-The integration creates a transaction for each invocation of an [event handler](https://bref.sh/docs/runtimes/function).
+Transactions, cold starts, and AWS SDK spans are only sent when [tracing](tracing/) is enabled.
 
-For HTTP requests, start a transaction with the [Sentry SDK for PHP](/platforms/php/#start-a-transaction). To add the cold start to it, add the `Sentry\Bref\Psr15\BrefSentryMiddleware` PSR-15 middleware to your HTTP middleware stack.
+The integration adds the cold start to the transaction of the request. To do that, it needs to hook into your framework.
+
+Add the `Sentry\Bref\Psr15\BrefSentryMiddleware` PSR-15 middleware to your HTTP middleware stack.
 
 ## Send Logs
 
-Send logs with `\Sentry\logger()`:
+Use `\Sentry\logger()` to send logs at different levels, such as `info`, `warn`, or `error`.
+
+In event handlers, the integration flushes logs and metrics at the end of each invocation. With PHP-FPM, explicitly flush them before the request ends.
+
+See [Set Up Logs](/platforms/php/logs/) for all available logging methods and formatting options.
 
 ```php
-\Sentry\logger()->info('Order created', attributes: ['order_id' => 123]);
+\Sentry\logger()->info('Checkout completed');
+\Sentry\logger()->warn('This is a warning log with attributes.', attributes: [
+  'attribute1' => 'string',
+  'attribute2' => 1,
+  'attribute3' => 1.0,
+  'attribute4' => true,
+]);
+
+// With PHP-FPM only
+\Sentry\logger()->flush();
 ```
-
-The SDK buffers logs and metrics. In event handlers, the integration sends them at the end of each invocation. With PHP-FPM, send them yourself before the end of the request:
-
-```php {filename:public/index.php}
-\Sentry\flush();
-```
-
-If you use Monolog, [send its logs to Sentry](/platforms/php/integrations/monolog/#logs) with the same rule for PHP-FPM.
 
 ## Send Application Metrics
 
-Send counters, gauges, and distributions with `\Sentry\traceMetrics()`. Like logs, they need a call to `\Sentry\flush()` with PHP-FPM.
+Use `\Sentry\traceMetrics()` to send counters, gauges, and distributions from your app. Add attributes to search and filter metrics later. With PHP-FPM, flush collected metrics before the request ends.
+
+See [Set Up Metrics](/platforms/php/metrics/) for all available metric types and configuration options.
 
 ```php
-use Sentry\Unit;
+use \Sentry\Unit;
 
-\Sentry\traceMetrics()->count('orders-created', 1, ['plan' => 'pro']);
-\Sentry\traceMetrics()->distribution('order-processing', 15.0, ['plan' => 'pro'], Unit::millisecond());
+\Sentry\traceMetrics()->count('button-click', 5, ['browser' => 'Firefox', 'app_version' => '1.0.0']);
+\Sentry\traceMetrics()->distribution('page-load', 15.0, ['page' => '/home'], Unit::millisecond());
+
+// With PHP-FPM only
+\Sentry\traceMetrics()->flush();
 ```
-
-Learn more in the [Metrics](/platforms/php/metrics/) docs.
 
 ## Verify
 
-Throw an exception in one of your routes or event handlers:
-
-```php
-throw new \RuntimeException('Sentry test exception');
-```
-
-Deploy your application, then call the route or invoke the function. The exception shows up in Sentry.
+Deploy your application, then throw an exception in one of your routes or event handlers.
 
 ## Next Steps
 
-- Learn what the integration reports in [Usage](/platforms/php/guides/bref/usage/) and [Tracing](/platforms/php/guides/bref/tracing/)
-- Trace your [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/)
-- See all the options of the SDK in the [PHP](/platforms/php/) docs
+- Learn what the integration reports in [Usage](usage/) and [Tracing](tracing/)
+- Trace your [AWS SDK calls](tracing/aws-sdk/)
 - Learn more about [Bref](https://bref.sh/docs)
 - Explore [practical guides](/get-started/guides/) on what to monitor, log, track, and investigate after setup
-
-</StepConnector>

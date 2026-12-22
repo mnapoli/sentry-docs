@@ -3,67 +3,85 @@ title: Sentry for Bref (Laravel)
 sidebar_title: Quick Start (Laravel)
 sidebar_order: 0
 runtime: laravel
-description: "Set up Sentry in a Laravel application running on AWS Lambda with Bref: errors, tracing, logs, and metrics."
+description: "Monitor Laravel applications running on AWS Lambda with Bref and Sentry."
 ---
 
-[Bref](https://bref.sh) runs Laravel applications on AWS Lambda. This guide sets up the Sentry SDK for Laravel with the `sentry/sentry-bref` package. This package reports what the SDK alone can't capture on Lambda: [errors outside PHP-FPM](/platforms/php/guides/bref/usage/) like timeouts, [cold starts](/platforms/php/guides/bref/tracing/automatic-instrumentation/), and [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/).
+[Bref](https://bref.sh) runs PHP applications on AWS Lambda. Some Lambda errors occur outside your application code, where the Sentry SDK alone can't capture them. The `sentry/sentry-bref` package extends the Sentry SDK for Laravel with support for:
+
+- [Lambda errors](/platforms/php/guides/bref/usage/) that happen outside PHP-FPM, like timeouts
+- [Exceptions](/platforms/php/guides/bref/usage/) and [transactions](/platforms/php/guides/bref/tracing/automatic-instrumentation/) for event handlers (SQS, EventBridge, S3, and so on)
+- [Cold starts](/platforms/php/guides/bref/tracing/automatic-instrumentation/) in your transactions
+- [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/) as spans and breadcrumbs
+
+For all other SDK features and configuration, follow the [Laravel](/platforms/php/guides/laravel/) docs.
 
 ## Prerequisites
 
-You need:
-
-- a [Sentry account](https://sentry.io/signup/) and project
-- a Laravel 12 application or later, running on PHP 8.2 or later
-- Bref 3, with the `bref/laravel-bridge` package
-
-<StepConnector selector="h2" showNumbers={true}>
+- You need a [Sentry account](https://sentry.io/signup/) and project
+- Your application needs to run on Bref 3 and PHP 8.2 or later
+- Your Laravel version needs to be 12.x or higher
 
 ## Install
 
-Install the Sentry SDK for Laravel and the Bref integration:
+Install the `sentry/sentry-laravel` and `sentry/sentry-bref` packages:
 
 ```bash
 composer require sentry/sentry-laravel sentry/sentry-bref
 ```
 
-Laravel discovers the service providers of both packages automatically.
+Laravel discovers the integration's service provider automatically.
 
 ## Configure
 
-Publish the Sentry config file:
+Publish the Sentry config file and set your DSN:
 
-```bash
+```shell
 php artisan sentry:publish --dsn=___PUBLIC_DSN___
 ```
 
-Report unhandled exceptions to Sentry in `bootstrap/app.php`:
+Your Lambda functions need the DSN at runtime. Deploy it in your `.env` file, or set it as an environment variable in `serverless.yml`:
+
+```yaml {filename:serverless.yml}
+provider:
+  environment:
+    SENTRY_LARAVEL_DSN: ___PUBLIC_DSN___
+    # Set to 1.0 to capture 100% of spans for tracing.
+    # We recommend reducing this value in production.
+    SENTRY_TRACES_SAMPLE_RATE: "1.0"
+```
+
+Transactions, cold starts, and AWS SDK spans are only sent when [tracing](/platforms/php/guides/bref/tracing/) is enabled.
+
+### Report Unhandled Exceptions
+
+Enable capturing unhandled exceptions to report to Sentry by making the following change to your `bootstrap/app.php`:
 
 ```php {filename:bootstrap/app.php}
+<?php
+
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
 use Sentry\Laravel\Integration;
 
 return Application::configure(basePath: dirname(__DIR__))
-    // ...
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        commands: __DIR__.'/../routes/console.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware) {
+        //
+    })
     ->withExceptions(function (Exceptions $exceptions) {
         Integration::handles($exceptions);
     })
     ->create();
 ```
 
-Then set the DSN and enable tracing in the environment variables of your Lambda functions:
-
-```yaml {filename:serverless.yml}
-provider:
-  environment:
-    SENTRY_LARAVEL_DSN: ___PUBLIC_DSN___
-    # Enables tracing.
-    # Set to 1.0 to capture 100% of transactions.
-    # We recommend reducing this value in production.
-    SENTRY_TRACES_SAMPLE_RATE: "1.0"
-```
-
 ## Send Logs
 
-On Lambda, Bref replaces Laravel's `stack` log channel with `stderr`, which sends logs to CloudWatch. `LOG_CHANNEL=stack` therefore doesn't send any logs to Sentry. Instead, create a channel with another name that sends logs to both CloudWatch and Sentry:
+On Lambda, Bref replaces Laravel's `stack` log channel with `stderr`, to send logs to CloudWatch. To send logs to both CloudWatch and Sentry, create a channel with another name:
 
 ```php {filename:config/logging.php}
 'channels' => [
@@ -75,7 +93,7 @@ On Lambda, Bref replaces Laravel's `stack` log channel with `stderr`, which send
 ],
 ```
 
-Use this channel on Lambda:
+Then use this channel on Lambda:
 
 ```yaml {filename:serverless.yml}
 provider:
@@ -83,28 +101,34 @@ provider:
     LOG_CHANNEL: lambda
 ```
 
-Laravel's `Log` facade now sends logs to Sentry:
+Once the `sentry_logs` channel is in your log stack, Laravel's `Log` facade sends logs to Sentry. Laravel flushes logs automatically when a request, command, or job finishes.
+
+See [Set Up Logs](/platforms/php/guides/laravel/logs/) for all available logging methods and formatting options.
 
 ```php
 use Illuminate\Support\Facades\Log;
 
-Log::info('Order created', ['order_id' => $order->id]);
+Log::info('This is an info message');
+Log::warning('User {id} failed to login.', ['id' => $user->id]);
+Log::error('Something went wrong', [
+    'user_id' => auth()->id(),
+    'action' => 'update_profile',
+    'additional_data' => $data,
+]);
 ```
-
-Learn more in the [Logs](/platforms/php/guides/laravel/logs/) docs.
 
 ## Send Application Metrics
 
-Send counters, gauges, and distributions with `\Sentry\traceMetrics()`. They need no extra configuration:
+Use `\Sentry\traceMetrics()` to send counters, gauges, and distributions from your app. Add attributes to search and filter metrics later. Laravel flushes metrics automatically at the end of each request or command.
+
+See [Set Up Metrics](/platforms/php/guides/laravel/metrics/) for all available metric types and configuration options.
 
 ```php
-use Sentry\Unit;
+use \Sentry\Unit;
 
-\Sentry\traceMetrics()->count('orders-created', 1, ['plan' => 'pro']);
-\Sentry\traceMetrics()->distribution('order-processing', 15.0, ['plan' => 'pro'], Unit::millisecond());
+\Sentry\traceMetrics()->count('button-click', 5, ['browser' => 'Firefox', 'app_version' => '1.0.0']);
+\Sentry\traceMetrics()->distribution('page-load', 15.0, ['page' => '/home'], Unit::millisecond());
 ```
-
-Learn more in the [Metrics](/platforms/php/guides/laravel/metrics/) docs.
 
 ## Verify
 
@@ -122,8 +146,5 @@ The test event shows up in Sentry with the details of the Lambda function and a 
 
 - Learn what the integration reports in [Usage](/platforms/php/guides/bref/usage/) and [Tracing](/platforms/php/guides/bref/tracing/)
 - Trace your [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/)
-- See all the features and options of the SDK in the [Laravel](/platforms/php/guides/laravel/) docs
 - Learn more about [Bref](https://bref.sh/docs)
 - Explore [practical guides](/get-started/guides/) on what to monitor, log, track, and investigate after setup
-
-</StepConnector>

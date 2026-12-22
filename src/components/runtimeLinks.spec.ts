@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest';
 
-import {getQuickStartTitle, getRuntimeGroup, getRuntimeLinks} from './runtimeLinks';
+import {
+  getQuickStartTitle,
+  getRuntimeGroup,
+  getRuntimeLinks,
+  getSelectorLabel,
+} from './runtimeLinks';
 
 const G = 'platforms/javascript/guides';
 
@@ -51,6 +56,20 @@ describe('getRuntimeLinks', () => {
     expect(getRuntimeLinks(page(`${G}/node`, 'node'), path(`${G}/node`))).toBeNull();
     expect(getRuntimeLinks(page(`${G}/eve`), path(`${G}/eve`))).toBeNull();
     expect(getRuntimeLinks(undefined, path('product/agents'))).toBeNull();
+  });
+});
+
+describe('getSelectorLabel', () => {
+  it('returns "Runtime" for a guide with pages for runtimes', () => {
+    expect(getSelectorLabel(getRuntimeLinks(piDurable, [])!)).toBe('Runtime');
+  });
+
+  it('returns "Framework" for a guide with pages for frameworks', () => {
+    const bref = page('platforms/php/guides/bref', 'php', [
+      page('platforms/php/guides/bref/laravel', 'laravel'),
+      page('platforms/php/guides/bref/symfony', 'symfony'),
+    ]);
+    expect(getSelectorLabel(getRuntimeLinks(bref, [])!)).toBe('Framework');
   });
 });
 

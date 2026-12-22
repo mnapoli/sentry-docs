@@ -1,0 +1,129 @@
+---
+title: Sentry for Bref (Symfony)
+sidebar_title: Quick Start (Symfony)
+sidebar_order: 0
+runtime: symfony
+description: "Set up Sentry in a Symfony application running on AWS Lambda with Bref: errors, tracing, logs, and metrics."
+---
+
+[Bref](https://bref.sh) runs Symfony applications on AWS Lambda. This guide sets up the Sentry SDK for Symfony with the `sentry/sentry-bref` package. This package reports what the SDK alone can't capture on Lambda: [errors outside PHP-FPM](/platforms/php/guides/bref/usage/) like timeouts, [event handlers](/platforms/php/guides/bref/usage/), [cold starts](/platforms/php/guides/bref/tracing/automatic-instrumentation/), and [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/).
+
+## Prerequisites
+
+You need:
+
+- a [Sentry account](https://sentry.io/signup/) and project
+- a Symfony 6.4 application or later, running on PHP 8.2 or later
+- Bref 3, with the `bref/symfony-bridge` package
+
+<StepConnector selector="h2" showNumbers={true}>
+
+## Install
+
+Install the Sentry SDK for Symfony, the Bref integration, and MonologBundle (to send logs) together, so that Composer selects compatible versions:
+
+```bash
+composer require sentry/sentry-symfony sentry/sentry-bref symfony/monolog-bundle
+```
+
+<Alert title="Already using sentry/sentry-symfony 6?">
+
+The integration requires version 5 of `sentry/sentry-symfony`. Go back to that version when you install it:
+
+```bash
+composer require "sentry/sentry-symfony:^5.0" sentry/sentry-bref symfony/monolog-bundle -W
+```
+
+</Alert>
+
+## Configure
+
+Register the bundle of the Bref integration:
+
+```php {filename:config/bundles.php}
+return [
+    // ...
+    Sentry\Bref\Symfony\BrefSentryBundle::class => ['all' => true],
+];
+```
+
+Configure Sentry, with tracing and logs enabled:
+
+{/* prettier-ignore */}
+```yaml {filename:config/packages/sentry.yaml}
+when@prod:
+    sentry:
+        dsn: '%env(SENTRY_DSN)%'
+        options:
+            # Enables tracing.
+            # Set to 1.0 to capture 100% of transactions.
+            # We recommend reducing this value in production.
+            traces_sample_rate: 1.0
+
+    # Sends Monolog records to Sentry as logs.
+    monolog:
+        handlers:
+            sentry_logs:
+                type: service
+                id: Sentry\SentryBundle\Monolog\LogsHandler
+
+    services:
+        Sentry\SentryBundle\Monolog\LogsHandler:
+            arguments:
+                # The minimum level of logs to send to Sentry.
+                - !php/const Monolog\Logger::INFO
+```
+
+Then set the DSN in the environment variables of your Lambda functions:
+
+```yaml {filename:serverless.yml}
+provider:
+  environment:
+    APP_ENV: prod
+    SENTRY_DSN: ___PUBLIC_DSN___
+```
+
+## Send Logs
+
+Symfony's logger now sends logs to Sentry:
+
+```php
+$this->logger->info('Order created', ['order_id' => $order->getId()]);
+```
+
+Learn more in the [Logs](/platforms/php/guides/symfony/logs/) docs.
+
+## Send Application Metrics
+
+Send counters, gauges, and distributions with `\Sentry\traceMetrics()`. They need no extra configuration:
+
+```php
+use Sentry\Unit;
+
+\Sentry\traceMetrics()->count('orders-created', 1, ['plan' => 'pro']);
+\Sentry\traceMetrics()->distribution('order-processing', 15.0, ['plan' => 'pro'], Unit::millisecond());
+```
+
+Learn more in the [Metrics](/platforms/php/guides/symfony/metrics/) docs.
+
+## Verify
+
+Deploy your application, then run the `sentry:test` command on Lambda:
+
+```bash
+serverless bref:cli --args="sentry:test"
+```
+
+With [Bref Cloud](https://bref.sh/cloud), run `bref command "sentry:test"` instead.
+
+The test event shows up in Sentry with the details of the Lambda function and a link to the logs of the invocation in CloudWatch.
+
+## Next Steps
+
+- Learn what the integration reports in [Usage](/platforms/php/guides/bref/usage/) and [Tracing](/platforms/php/guides/bref/tracing/)
+- Trace your [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/)
+- See all the features and options of the SDK in the [Symfony](/platforms/php/guides/symfony/) docs
+- Learn more about [Bref](https://bref.sh/docs)
+- Explore [practical guides](/get-started/guides/) on what to monitor, log, track, and investigate after setup
+
+</StepConnector>

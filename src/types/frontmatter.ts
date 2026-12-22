@@ -133,7 +133,8 @@ export interface FrontMatter {
   /**
    * The runtime of a quick start or manual setup, for example `node` or `cloudflare`. The page
    * then shows a runtime selector that links the quick starts or manual setups of the same
-   * guide for the other runtimes.
+   * guide for the other runtimes. It can also be a framework, for example `laravel`: the
+   * selector is then labeled "Framework".
    */
   runtime?: string;
 

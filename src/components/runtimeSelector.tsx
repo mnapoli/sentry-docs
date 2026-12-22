@@ -4,7 +4,7 @@ import {nodeForPath} from 'sentry-docs/docTree';
 import {serverContext} from 'sentry-docs/serverContext';
 
 import {PlatformIcon} from './platformIcon';
-import {getRuntimeGroup, getRuntimeLinks} from './runtimeLinks';
+import {getRuntimeGroup, getRuntimeLinks, getSelectorLabel} from './runtimeLinks';
 
 /**
  * Links the pages of the current guide for each runtime: the quick starts (the guide page and
@@ -18,13 +18,14 @@ export function RuntimeSelector() {
   if (!links) {
     return null;
   }
+  const label = getSelectorLabel(links);
 
   return (
     <nav
-      aria-label="Runtime"
+      aria-label={label}
       className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4 my-4"
     >
-      <span className="font-medium">Runtime</span>
+      <span className="font-medium">{label}</span>
       <ul className="flex flex-wrap gap-2 !m-0 !p-0 list-none">
         {links.map(link => (
           <li key={link.runtime} className="!m-0 !p-0">
@@ -42,7 +43,11 @@ export function RuntimeSelector() {
               >
                 <span data-mdast="ignore" className="flex">
                   <PlatformIcon
-                    platform={`${path[1]}-${link.runtime}`}
+                    platform={
+                      link.runtime === path[1]
+                        ? link.runtime
+                        : `${path[1]}-${link.runtime}`
+                    }
                     size={16}
                     format="sm"
                     className="!border-none !shadow-none"

@@ -1,0 +1,129 @@
+---
+title: Sentry for Bref (Laravel)
+sidebar_title: Quick Start (Laravel)
+sidebar_order: 0
+runtime: laravel
+description: "Set up Sentry in a Laravel application running on AWS Lambda with Bref: errors, tracing, logs, and metrics."
+---
+
+[Bref](https://bref.sh) runs Laravel applications on AWS Lambda. This guide sets up the Sentry SDK for Laravel with the `sentry/sentry-bref` package. This package reports what the SDK alone can't capture on Lambda: [errors outside PHP-FPM](/platforms/php/guides/bref/usage/) like timeouts, [cold starts](/platforms/php/guides/bref/tracing/automatic-instrumentation/), and [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/).
+
+## Prerequisites
+
+You need:
+
+- a [Sentry account](https://sentry.io/signup/) and project
+- a Laravel 12 application or later, running on PHP 8.2 or later
+- Bref 3, with the `bref/laravel-bridge` package
+
+<StepConnector selector="h2" showNumbers={true}>
+
+## Install
+
+Install the Sentry SDK for Laravel and the Bref integration:
+
+```bash
+composer require sentry/sentry-laravel sentry/sentry-bref
+```
+
+Laravel discovers the service providers of both packages automatically.
+
+## Configure
+
+Publish the Sentry config file:
+
+```bash
+php artisan sentry:publish --dsn=___PUBLIC_DSN___
+```
+
+Report unhandled exceptions to Sentry in `bootstrap/app.php`:
+
+```php {filename:bootstrap/app.php}
+use Sentry\Laravel\Integration;
+
+return Application::configure(basePath: dirname(__DIR__))
+    // ...
+    ->withExceptions(function (Exceptions $exceptions) {
+        Integration::handles($exceptions);
+    })
+    ->create();
+```
+
+Then set the DSN and enable tracing in the environment variables of your Lambda functions:
+
+```yaml {filename:serverless.yml}
+provider:
+  environment:
+    SENTRY_LARAVEL_DSN: ___PUBLIC_DSN___
+    # Enables tracing.
+    # Set to 1.0 to capture 100% of transactions.
+    # We recommend reducing this value in production.
+    SENTRY_TRACES_SAMPLE_RATE: "1.0"
+```
+
+## Send Logs
+
+On Lambda, Bref replaces Laravel's `stack` log channel with `stderr`, which sends logs to CloudWatch. `LOG_CHANNEL=stack` therefore doesn't send any logs to Sentry. Instead, create a channel with another name that sends logs to both CloudWatch and Sentry:
+
+```php {filename:config/logging.php}
+'channels' => [
+    // ...
+    'lambda' => [
+        'driver' => 'stack',
+        'channels' => ['stderr', 'sentry_logs'],
+    ],
+],
+```
+
+Use this channel on Lambda:
+
+```yaml {filename:serverless.yml}
+provider:
+  environment:
+    LOG_CHANNEL: lambda
+```
+
+Laravel's `Log` facade now sends logs to Sentry:
+
+```php
+use Illuminate\Support\Facades\Log;
+
+Log::info('Order created', ['order_id' => $order->id]);
+```
+
+Learn more in the [Logs](/platforms/php/guides/laravel/logs/) docs.
+
+## Send Application Metrics
+
+Send counters, gauges, and distributions with `\Sentry\traceMetrics()`. They need no extra configuration:
+
+```php
+use Sentry\Unit;
+
+\Sentry\traceMetrics()->count('orders-created', 1, ['plan' => 'pro']);
+\Sentry\traceMetrics()->distribution('order-processing', 15.0, ['plan' => 'pro'], Unit::millisecond());
+```
+
+Learn more in the [Metrics](/platforms/php/guides/laravel/metrics/) docs.
+
+## Verify
+
+Deploy your application, then run the `sentry:test` command on Lambda:
+
+```bash
+serverless bref:cli --args="sentry:test"
+```
+
+With [Bref Cloud](https://bref.sh/cloud), run `bref command "sentry:test"` instead.
+
+The test event shows up in Sentry with the details of the Lambda function and a link to the logs of the invocation in CloudWatch.
+
+## Next Steps
+
+- Learn what the integration reports in [Usage](/platforms/php/guides/bref/usage/) and [Tracing](/platforms/php/guides/bref/tracing/)
+- Trace your [AWS SDK calls](/platforms/php/guides/bref/tracing/aws-sdk/)
+- See all the features and options of the SDK in the [Laravel](/platforms/php/guides/laravel/) docs
+- Learn more about [Bref](https://bref.sh/docs)
+- Explore [practical guides](/get-started/guides/) on what to monitor, log, track, and investigate after setup
+
+</StepConnector>

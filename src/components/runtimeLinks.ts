@@ -5,6 +5,12 @@ const RUNTIME_TITLES: Record<string, string> = {
   bun: 'Bun',
 };
 
+const FRAMEWORK_TITLES: Record<string, string> = {
+  php: 'PHP',
+  laravel: 'Laravel',
+  symfony: 'Symfony',
+};
+
 export type RuntimeLink = {
   runtime: string;
   selected: boolean;
@@ -21,7 +27,12 @@ type QuickStartNode = {
 
 /** Returns the display name of `runtime`, for example "Node.js" for `node`. */
 export function getRuntimeTitle(runtime: string): string {
-  return RUNTIME_TITLES[runtime] ?? runtime;
+  return RUNTIME_TITLES[runtime] ?? FRAMEWORK_TITLES[runtime] ?? runtime;
+}
+
+/** Returns the label of the selector: "Framework" if `links` are for frameworks, like Laravel. */
+export function getSelectorLabel(links: RuntimeLink[]): 'Framework' | 'Runtime' {
+  return links.every(link => link.runtime in FRAMEWORK_TITLES) ? 'Framework' : 'Runtime';
 }
 
 /**
